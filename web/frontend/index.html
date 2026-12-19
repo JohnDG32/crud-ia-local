@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#111827" />
+    <script>
+      // Aplica el tema guardado antes del primer pintado para evitar destellos.
+      (function () {
+        try {
+          var guardado = localStorage.getItem('taller-tema');
+          var oscuro = guardado
+            ? guardado === 'dark'
+            : window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (oscuro) document.documentElement.dataset.theme = 'dark';
+        } catch (error) {
+          /* sin almacenamiento: se usa el tema claro */
+        }
+      })();
+    </script>
+    <meta
+      name="description"
+      content="Catálogo CRUD de componentes y repuestos de motos con control de stock y alerta de reposición mediante IA local."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ea580c'/%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='18' cy='42' r='8'/%3E%3Ccircle cx='46' cy='42' r='8'/%3E%3Cpath d='M18 42 27 26h11l8 16M27 26h7M38 26l3-8h7'/%3E%3C/g%3E%3C/svg%3E"
+    />
+    <title>Repuestos de Moto · Inventario de Taller</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
