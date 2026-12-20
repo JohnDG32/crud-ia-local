@@ -23,6 +23,7 @@ const COMPATIBILIDADES = [
 
 const LIMITE = 24;
 const UMBRAL_STOCK_BAJO = 5;
+const LIMITE_URL_WHATSAPP = 3500;
 const IMAGENES_POR_CATEGORIA = {
   Motor: ['/img/motor-1.webp', '/img/motor-2.webp'],
   Frenos: ['/img/frenos-1.webp', '/img/frenos-2.webp'],
@@ -103,8 +104,9 @@ const analizando = ref(false);
 const alertaIa = ref(null);
 const errorIa = ref('');
 const copiandoPedido = ref(false);
+const enviandoPedido = ref(false);
 const pestanaIa = ref('alta');
-const selectedIds = reactive(new Set());
+const selectedQty = reactive(new Map());
 
 let temporizadorBusqueda;
 let temporizadorAviso;
@@ -183,66 +185,88 @@ const pestanaActiva = computed(
 
 const productosPestana = computed(() => seccionesIa.value[pestanaIa.value] ?? []);
 
+function normalizarCantidad(valor) {
+  const numero = Number(valor);
+  if (!Number.isFinite(numero)) return 1;
+  return Math.min(999, Math.max(1, Math.trunc(numero)));
+}
+
+function cantidadSugerida(producto) {
+  const stock = Number(producto?.stock) || 0;
+  return Math.max(1, 5 - stock);
+}
+
 const productosSeleccionados = computed(() => {
-  if (selectedIds.size === 0) return [];
+  if (selectedQty.size === 0) return [];
 
   const seleccionados = [];
   for (const clave of ['alta', 'media', 'baja']) {
     for (const producto of seccionesIa.value[clave] ?? []) {
-      if (selectedIds.has(producto.id)) seleccionados.push(producto);
+      if (selectedQty.has(producto.id)) {
+        seleccionados.push({
+          ...producto,
+          cantidad: normalizarCantidad(selectedQty.get(producto.id)),
+        });
+      }
     }
   }
   return seleccionados;
 });
 
-const productosPedido = computed(() =>
-  selectedIds.size > 0 ? productosSeleccionados.value : productosPestana.value,
-);
+const productosPedido = computed(() => {
+  if (selectedQty.size > 0) return productosSeleccionados.value;
 
-const textoBotonWhatsApp = computed(() =>
-  selectedIds.size > 0
-    ? `Copiar seleccionados (${selectedIds.size}) para WhatsApp`
-    : 'Copiar pedido para WhatsApp',
-);
+  return productosPestana.value.map((producto) => ({
+    ...producto,
+    cantidad: cantidadSugerida(producto),
+  }));
+});
 
-const textoCopiaIa = computed(() =>
-  selectedIds.size > 0
-    ? `Copia: ${selectedIds.size} seleccionado(s) en todas las pestañas`
-    : `Copia: ${pestanaActiva.value.etiqueta} · ${productosPestana.value.length} producto(s)`,
+const textoBotonWhatsApp = computed(() => {
+  const cantidad = selectedQty.size > 0 ? selectedQty.size : productosPestana.value.length;
+  return `Enviar por WhatsApp (${cantidad})`;
+});
+
+const textoPedidoIa = computed(() =>
+  selectedQty.size > 0
+    ? `Pedido: ${selectedQty.size} seleccionado(s) en todas las pestañas`
+    : `Pedido: ${pestanaActiva.value.etiqueta} · ${productosPestana.value.length} producto(s)`,
 );
 
 const pedidoWhatsApp = computed(() => {
-  const alerta = alertaIa.value;
-  if (!alerta) return '';
+  if (!alertaIa.value) return '';
 
   const productos = productosPedido.value;
-  const usaSeleccion = selectedIds.size > 0;
   const lineas = [
-    '🛠️ *Pedido de reposición · Repuestos de Moto*',
-    `Prioridad: *${String(alerta.prioridad || 'baja').toUpperCase()}*`,
+    `📦 *PEDIDO DE REPUESTOS* · ${formatearFechaPedido()}`,
+    'Hola, necesito disponibilidad y precio de los siguientes repuestos:',
     '',
-    alerta.alerta,
   ];
+  let totalUnidades = 0;
 
-  if (productos.length > 0) {
-    const titulo = usaSeleccion
-      ? `Seleccionados (${productos.length})`
-      : `${pestanaActiva.value.etiqueta} (${productos.length})`;
-    lineas.push('', `*${titulo}*`);
-    for (const producto of productos) {
-      lineas.push(
-        `• ${producto.sku} — ${producto.nombre} (${producto.categoria}) · stock actual: ${producto.stock}`,
-      );
-    }
-  } else {
+  productos.forEach((producto, indice) => {
+    const compatibilidad = String(producto.compatibilidad ?? '').trim() || 'Universal';
+    const cantidad = normalizarCantidad(producto.cantidad);
+    totalUnidades += cantidad;
     lineas.push(
-      '',
-      `_Sin productos en ${usaSeleccion ? 'la selección' : pestanaActiva.value.etiqueta}._`,
+      `${indice + 1}. *${producto.nombre}* — ${compatibilidad}`,
+      `   SKU: ${producto.sku} | Pedir: ${cantidad} u.`,
     );
-  }
+  });
+
+  if (productos.length > 0) lineas.push('');
+  lineas.push(
+    `Total ítems: ${productos.length} (${totalUnidades} u.). Quedo atento, gracias.`,
+  );
 
   return lineas.join('\n');
 });
+
+function formatearFechaPedido(fecha = new Date()) {
+  const dia = String(fecha.getDate()).padStart(2, '0');
+  const mes = String(fecha.getMonth() + 1).padStart(2, '0');
+  return `${dia}/${mes}/${fecha.getFullYear()}`;
+}
 
 function formatearPrecio(valor) {
   return `Bs ${formatoNumero.format(Number(valor) || 0)}`;
@@ -618,7 +642,7 @@ async function analizarStock() {
 
   try {
     const datos = normalizarAlerta(await aiApi.analizarStock());
-    selectedIds.clear();
+    selectedQty.clear();
     alertaIa.value = datos;
     pestanaIa.value = elegirPestanaInicial(datos);
   } catch (error) {
@@ -628,33 +652,61 @@ async function analizarStock() {
   }
 }
 
-function toggleSelect(id) {
+function toggleSelect(producto) {
+  const id = producto?.id;
   if (id === undefined || id === null) return;
-  if (selectedIds.has(id)) selectedIds.delete(id);
-  else selectedIds.add(id);
+
+  if (selectedQty.has(id)) selectedQty.delete(id);
+  else selectedQty.set(id, cantidadSugerida(producto));
 }
 
 function seleccionarSeccion() {
   for (const producto of productosPestana.value) {
-    if (producto.id !== undefined && producto.id !== null) selectedIds.add(producto.id);
+    const id = producto.id;
+    if (id === undefined || id === null) continue;
+    if (!selectedQty.has(id)) selectedQty.set(id, cantidadSugerida(producto));
   }
 }
 
 function limpiarSeleccion() {
-  selectedIds.clear();
+  selectedQty.clear();
+}
+
+function cambiarCantidad(id, delta) {
+  if (!selectedQty.has(id)) return;
+  const actual = normalizarCantidad(selectedQty.get(id));
+  selectedQty.set(id, normalizarCantidad(actual + delta));
+}
+
+function alCambiarCantidad(id, evento) {
+  if (!selectedQty.has(id)) return;
+
+  const texto = String(evento.target.value ?? '').trim();
+  if (texto === '') return;
+
+  const numero = Number(texto);
+  if (!Number.isFinite(numero)) return;
+  selectedQty.set(id, normalizarCantidad(numero));
+}
+
+function alPerderFocoCantidad(id, evento) {
+  if (!selectedQty.has(id)) return;
+
+  const texto = String(evento.target.value ?? '').trim();
+  const numero = Number(texto);
+  const cantidad =
+    texto === '' || !Number.isFinite(numero) ? 1 : normalizarCantidad(numero);
+  selectedQty.set(id, cantidad);
+  evento.target.value = String(cantidad);
 }
 
 function cerrarIa() {
   alertaIa.value = null;
   errorIa.value = '';
-  selectedIds.clear();
+  selectedQty.clear();
 }
 
-async function copiarPedido() {
-  if (!pedidoWhatsApp.value || copiandoPedido.value) return;
-  copiandoPedido.value = true;
-
-  const texto = pedidoWhatsApp.value;
+async function copiarTextoAlPortapapeles(texto) {
   const copiarConTextarea = () => {
     const area = document.createElement('textarea');
     area.value = texto;
@@ -668,21 +720,59 @@ async function copiarPedido() {
     if (!copiado) throw new Error('El navegador no permitió copiar.');
   };
 
-  try {
-    if (navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(texto);
-      } catch {
-        copiarConTextarea();
-      }
-    } else {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(texto);
+      return;
+    } catch {
       copiarConTextarea();
+      return;
     }
+  }
+
+  copiarConTextarea();
+}
+
+async function copiarPedido() {
+  const texto = pedidoWhatsApp.value;
+  if (!texto || copiandoPedido.value) return;
+  copiandoPedido.value = true;
+
+  try {
+    await copiarTextoAlPortapapeles(texto);
     mostrarAviso('Pedido copiado. Pégalo en WhatsApp.');
   } catch {
     mostrarAviso('No se pudo copiar. Selecciona el texto y cópialo manualmente.', 'error');
   } finally {
     copiandoPedido.value = false;
+  }
+}
+
+async function enviarPorWhatsApp() {
+  const mensaje = pedidoWhatsApp.value;
+  if (!mensaje || enviandoPedido.value) return;
+  enviandoPedido.value = true;
+
+  try {
+    const textoCodificado = encodeURIComponent(mensaje);
+    let url = `https://wa.me/?text=${textoCodificado}`;
+
+    if (textoCodificado.length > LIMITE_URL_WHATSAPP) {
+      url = 'https://wa.me/';
+      try {
+        await copiarTextoAlPortapapeles(mensaje);
+        mostrarAviso('Pedido muy largo para URL; se copió al portapapeles');
+      } catch {
+        mostrarAviso(
+          'Pedido muy largo para URL y no se pudo copiar al portapapeles.',
+          'error',
+        );
+      }
+    }
+
+    window.open(url, '_blank', 'noopener,noreferrer');
+  } finally {
+    enviandoPedido.value = false;
   }
 }
 
@@ -893,12 +983,12 @@ onBeforeUnmount(() => {
                   Seleccionar sección
                 </button>
                 <button
-                  v-if="selectedIds.size > 0"
+                  v-if="selectedQty.size > 0"
                   class="ai-box__link ai-box__link--clear"
                   type="button"
                   @click="limpiarSeleccion"
                 >
-                  Limpiar ({{ selectedIds.size }})
+                  Limpiar ({{ selectedQty.size }})
                 </button>
               </div>
             </div>
@@ -908,24 +998,67 @@ onBeforeUnmount(() => {
                 v-for="producto in productosPestana"
                 :key="producto.id"
                 class="ai-box__item"
-                :class="{ 'is-selected': selectedIds.has(producto.id) }"
+                :class="{ 'is-selected': selectedQty.has(producto.id) }"
                 role="button"
                 tabindex="0"
-                :aria-pressed="selectedIds.has(producto.id)"
-                @click="toggleSelect(producto.id)"
-                @keydown.enter.prevent="toggleSelect(producto.id)"
-                @keydown.space.prevent="toggleSelect(producto.id)"
+                :aria-pressed="selectedQty.has(producto.id)"
+                @click="toggleSelect(producto)"
+                @keydown.enter.prevent="toggleSelect(producto)"
+                @keydown.space.prevent="toggleSelect(producto)"
               >
-                <span class="ai-box__item-main">
-                  <span class="ai-box__sku">{{ producto.sku }}</span>
-                  <span class="ai-box__name" :title="producto.nombre">{{ producto.nombre }}</span>
-                  <span class="ai-box__cat">{{ producto.categoria }}</span>
+                <span class="ai-box__item-top">
+                  <span class="ai-box__item-main">
+                    <span class="ai-box__sku">{{ producto.sku }}</span>
+                    <span class="ai-box__name" :title="producto.nombre">{{ producto.nombre }}</span>
+                    <span class="ai-box__cat">{{ producto.categoria }}</span>
+                  </span>
+                  <span class="ai-box__stock" :class="claseStockSeccion(producto.stock)">
+                    {{ producto.stock }} u.
+                  </span>
                 </span>
-                <span class="ai-box__stock" :class="claseStockSeccion(producto.stock)">
-                  {{ producto.stock }} u.
-                </span>
+
+                <div
+                  v-if="selectedQty.has(producto.id)"
+                  class="ai-box__qty"
+                  @click.stop
+                  @keydown.stop
+                >
+                  <span class="ai-box__qty-label">Pedir:</span>
+                  <button
+                    class="ai-box__qty-btn"
+                    type="button"
+                    :disabled="(selectedQty.get(producto.id) ?? 1) <= 1"
+                    :aria-label="`Restar una unidad a ${producto.nombre}`"
+                    @click.stop="cambiarCantidad(producto.id, -1)"
+                  >
+                    −
+                  </button>
+                  <input
+                    class="ai-box__qty-input"
+                    type="number"
+                    min="1"
+                    max="999"
+                    step="1"
+                    inputmode="numeric"
+                    :value="selectedQty.get(producto.id) ?? 1"
+                    :aria-label="`Cantidad a pedir de ${producto.nombre}`"
+                    @click.stop
+                    @input="alCambiarCantidad(producto.id, $event)"
+                    @blur="alPerderFocoCantidad(producto.id, $event)"
+                  />
+                  <button
+                    class="ai-box__qty-btn"
+                    type="button"
+                    :disabled="(selectedQty.get(producto.id) ?? 1) >= 999"
+                    :aria-label="`Sumar una unidad a ${producto.nombre}`"
+                    @click.stop="cambiarCantidad(producto.id, 1)"
+                  >
+                    +
+                  </button>
+                </div>
+
                 <span
-                  v-if="selectedIds.has(producto.id)"
+                  v-if="selectedQty.has(producto.id)"
                   class="ai-box__check"
                   aria-hidden="true"
                 >
@@ -939,21 +1072,31 @@ onBeforeUnmount(() => {
           <footer class="ai-box__footer">
             <div class="ai-box__footer-info">
               <p class="ai-box__meta">{{ metaIa }}</p>
-              <p class="ai-box__copy-note">{{ textoCopiaIa }}</p>
+              <p class="ai-box__copy-note">{{ textoPedidoIa }}</p>
             </div>
-            <button
-              class="btn btn--whatsapp"
-              type="button"
-              :disabled="copiandoPedido"
-              @click="copiarPedido"
-            >
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
-                <path
-                  d="M12.04 2.5a9.5 9.5 0 0 0-8.2 14.3L2.5 21.5l4.83-1.27A9.5 9.5 0 1 0 12.04 2.5Zm0 1.8a7.7 7.7 0 1 1-3.9 14.33l-.28-.16-2.86.75.77-2.8-.17-.29A7.7 7.7 0 0 1 12.04 4.3Zm-3.3 3.7c-.18 0-.47.07-.72.34-.25.27-.95.93-.95 2.27s.98 2.64 1.11 2.82c.14.18 1.92 3.06 4.75 4.17 2.35.92 2.83.74 3.34.69.51-.05 1.65-.67 1.88-1.32.23-.65.23-1.21.16-1.32-.07-.11-.25-.18-.53-.32-.27-.14-1.65-.81-1.9-.9-.25-.09-.43-.14-.61.14-.18.27-.7.9-.86 1.08-.16.18-.32.2-.59.07-.27-.14-1.15-.42-2.19-1.35-.81-.72-1.36-1.62-1.52-1.89-.16-.27-.02-.42.12-.55.12-.12.27-.32.41-.48.14-.16.18-.27.27-.45.09-.18.05-.34-.02-.48-.07-.14-.61-1.47-.84-2.01-.22-.53-.45-.46-.61-.47-.16-.01-.34-.01-.52-.01Z"
-                />
-              </svg>
-              {{ copiandoPedido ? 'Copiando…' : textoBotonWhatsApp }}
-            </button>
+            <div class="ai-box__whatsapp-actions">
+              <button
+                class="btn btn--whatsapp"
+                type="button"
+                :disabled="enviandoPedido"
+                @click="enviarPorWhatsApp"
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                  <path
+                    d="M12.04 2.5a9.5 9.5 0 0 0-8.2 14.3L2.5 21.5l4.83-1.27A9.5 9.5 0 1 0 12.04 2.5Zm0 1.8a7.7 7.7 0 1 1-3.9 14.33l-.28-.16-2.86.75.77-2.8-.17-.29A7.7 7.7 0 0 1 12.04 4.3Zm-3.3 3.7c-.18 0-.47.07-.72.34-.25.27-.95.93-.95 2.27s.98 2.64 1.11 2.82c.14.18 1.92 3.06 4.75 4.17 2.35.92 2.83.74 3.34.69.51-.05 1.65-.67 1.88-1.32.23-.65.23-1.21.16-1.32-.07-.11-.25-.18-.53-.32-.27-.14-1.65-.81-1.9-.9-.25-.09-.43-.14-.61.14-.18.27-.7.9-.86 1.08-.16.18-.32.2-.59.07-.27-.14-1.15-.42-2.19-1.35-.81-.72-1.36-1.62-1.52-1.89-.16-.27-.02-.42.12-.55.12-.12.27-.32.41-.48.14-.16.18-.27.27-.45.09-.18.05-.34-.02-.48-.07-.14-.61-1.47-.84-2.01-.22-.53-.45-.46-.61-.47-.16-.01-.34-.01-.52-.01Z"
+                  />
+                </svg>
+                {{ enviandoPedido ? 'Abriendo…' : textoBotonWhatsApp }}
+              </button>
+              <button
+                class="btn btn--ghost ai-box__copy-btn"
+                type="button"
+                :disabled="copiandoPedido"
+                @click="copiarPedido"
+              >
+                {{ copiandoPedido ? 'Copiando…' : 'Copiar' }}
+              </button>
+            </div>
           </footer>
         </template>
       </div>

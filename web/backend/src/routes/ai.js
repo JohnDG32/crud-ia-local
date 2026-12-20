@@ -97,6 +97,7 @@ function clasificarProductos(filas) {
       sku: fila.sku,
       nombre: fila.nombre,
       categoria: fila.categoria,
+      compatibilidad: fila.compatibilidad ?? '',
       stock,
     };
 
@@ -262,7 +263,7 @@ async function consultarOllama(prompt, respaldo) {
 // POST /ai/resumir -> alerta de reposición con todos los productos con stock < 5
 aiRouter.post('/resumir', async (_req, res) => {
   const { rows } = await pool.query(
-    `SELECT sku, nombre, categoria, stock
+    `SELECT sku, nombre, categoria, compatibilidad, stock
      FROM productos
      WHERE stock < $1
      ORDER BY stock ASC, categoria ASC, nombre ASC`,
