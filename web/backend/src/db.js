@@ -13,8 +13,8 @@ export const pool = new Pool({
   user: process.env.DB_USER ?? 'tareas_user',
   password: process.env.DB_PASSWORD ?? 'tareas_pass',
   database: process.env.DB_NAME ?? 'tareas_db',
-  max: entero(process.env.DB_POOL_MAX, 5),
-  idleTimeoutMillis: 30_000,
+  max: 10,
+  idleTimeoutMillis: 10_000,
   connectionTimeoutMillis: 5_000,
 });
 

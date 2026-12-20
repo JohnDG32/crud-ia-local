@@ -15,16 +15,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-tareas_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tareas_pass}
     # Ajustes conservadores para una VM con pocos recursos.
-    command:
-      - postgres
-      - -c
-      - shared_buffers=64MB
-      - -c
-      - max_connections=30
-      - -c
-      - work_mem=2MB
-      - -c
-      - maintenance_work_mem=32MB
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=20"]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/init:/docker-entrypoint-initdb.d:ro
@@ -34,7 +25,7 @@ services:
       timeout: 5s
       retries: 12
       start_period: 5s
-    mem_limit: 256m
+    mem_limit: 128m
     logging: *default-logging
     networks:
       - app_net
@@ -62,6 +53,7 @@ services:
       AI_MAX_REGISTROS: ${AI_MAX_REGISTROS:-20}
       AI_NUM_CTX: ${AI_NUM_CTX:-2048}
       AI_NUM_PREDICT: ${AI_NUM_PREDICT:-160}
+      NODE_OPTIONS: --max-old-space-size=96
     # En Linux, host-gateway apunta a la IP del host vista desde el contenedor.
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -77,7 +69,7 @@ services:
       timeout: 5s
       retries: 6
       start_period: 10s
-    mem_limit: 192m
+    mem_limit: 128m
     logging: *default-logging
     networks:
       - app_net
@@ -96,7 +88,7 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-    mem_limit: 64m
+    mem_limit: 32m
     logging: *default-logging
     networks:
       - app_net
