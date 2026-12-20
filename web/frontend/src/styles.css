@@ -542,23 +542,8 @@ code {
   margin-top: 0.8rem;
 }
 
-.ai-box__controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.45rem;
-  margin-top: 0.7rem;
-}
-
-.ai-box__order-label {
-  color: var(--muted);
-  font-size: 0.68rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
 .ai-box__order-select {
+  flex: 0 1 auto;
   max-width: 100%;
   padding: 0.3rem 0.55rem;
   color: var(--text);

@@ -124,7 +124,7 @@ const metaIa = computed(() => {
   const base =
     `${alerta.modelo} · ${alerta.productos_enviados} de ${alerta.total_bajo_stock} productos con stock bajo` +
     ` · ${segundos} s`;
-  return alerta.truncado ? `${base} · máximo 20 enviados al modelo` : base;
+  return alerta.truncado ? `${base} · máximo 20 en la lista` : base;
 });
 
 const prioridadIa = computed(() =>
@@ -683,6 +683,16 @@ onBeforeUnmount(() => {
         >
           Prioridad {{ prioridadIa }}
         </span>
+        <select
+          v-model="ordenIa"
+          class="ai-box__order-select"
+          aria-label="Ordenar alerta de reposición por urgencia"
+          :disabled="analizando"
+          @change="cambiarOrden"
+        >
+          <option value="mas_urgente">Más urgente primero</option>
+          <option value="menos_urgente">Menos urgente primero</option>
+        </select>
         <button
           class="ai-box__close"
           type="button"
@@ -692,20 +702,6 @@ onBeforeUnmount(() => {
           ×
         </button>
       </header>
-
-      <div class="ai-box__controls">
-        <label class="ai-box__order-label" for="orden-ia">Orden</label>
-        <select
-          id="orden-ia"
-          v-model="ordenIa"
-          class="ai-box__order-select"
-          :disabled="analizando"
-          @change="cambiarOrden"
-        >
-          <option value="mas_urgente">Más urgente → Menos urgente</option>
-          <option value="menos_urgente">Menos urgente → Más urgente</option>
-        </select>
-      </div>
 
       <div class="ai-box__content">
         <p v-if="analizando" class="ai-box__loading">
