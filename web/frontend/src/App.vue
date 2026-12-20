@@ -103,7 +103,7 @@ const analizando = ref(false);
 const alertaIa = ref(null);
 const errorIa = ref('');
 const copiandoPedido = ref(false);
-const ordenIa = ref('mas_urgente');
+const pestanaIa = ref('alta');
 
 let temporizadorBusqueda;
 let temporizadorAviso;
@@ -121,46 +121,89 @@ const metaIa = computed(() => {
   const alerta = alertaIa.value;
   if (!alerta) return '';
   const segundos = (Number(alerta.duracion_ms || 0) / 1000).toFixed(1).replace('.', ',');
-  const base =
-    `${alerta.modelo} · ${alerta.productos_enviados} de ${alerta.total_bajo_stock} productos con stock bajo` +
-    ` · ${segundos} s`;
-  return alerta.truncado ? `${base} · máximo 20 en la lista` : base;
+  const general = Number(alerta.totales?.general ?? 0);
+  return `${alerta.modelo} · ${general} productos con stock bajo · ${segundos} s`;
 });
 
 const prioridadIa = computed(() =>
-  String(alertaIa.value?.prioridad || 'media').toLowerCase(),
+  String(alertaIa.value?.prioridad || 'baja').toLowerCase(),
 );
 
-const productosCriticos = computed(() => {
+const seccionesIa = computed(() => {
+  const vacias = { alta: [], media: [], baja: [] };
   const alerta = alertaIa.value;
-  if (!alerta) return [];
-  if (Array.isArray(alerta.productos_criticos)) return alerta.productos_criticos;
-  // Compatibilidad con respuestas antiguas que no incluían el detalle.
-  return productos.value.filter((producto) => Number(producto.stock) < UMBRAL_STOCK_BAJO).slice(0, 20);
+  if (!alerta) return vacias;
+
+  if (alerta.secciones) {
+    return {
+      alta: Array.isArray(alerta.secciones.alta) ? alerta.secciones.alta : [],
+      media: Array.isArray(alerta.secciones.media) ? alerta.secciones.media : [],
+      baja: Array.isArray(alerta.secciones.baja) ? alerta.secciones.baja : [],
+    };
+  }
+
+  // Compatibilidad con respuestas antiguas que solo traían productos_criticos.
+  const antiguos = Array.isArray(alerta.productos_criticos) ? alerta.productos_criticos : [];
+  for (const producto of antiguos) {
+    const stock = Number(producto.stock) || 0;
+    if (stock === 0) vacias.alta.push(producto);
+    else if (stock <= 2) vacias.media.push(producto);
+    else if (stock <= 4) vacias.baja.push(producto);
+  }
+  return vacias;
 });
+
+const totalesIa = computed(() => {
+  const totales = alertaIa.value?.totales ?? {};
+  const secciones = seccionesIa.value;
+  return {
+    alta: Number(totales.alta ?? secciones.alta.length) || 0,
+    media: Number(totales.media ?? secciones.media.length) || 0,
+    baja: Number(totales.baja ?? secciones.baja.length) || 0,
+    general:
+      Number(
+        totales.general ??
+          secciones.alta.length + secciones.media.length + secciones.baja.length,
+      ) || 0,
+  };
+});
+
+const pestanasIa = computed(() => [
+  { clave: 'alta', etiqueta: 'Alta · Agotados', tono: 'alta', total: totalesIa.value.alta },
+  { clave: 'media', etiqueta: 'Media · Críticos', tono: 'media', total: totalesIa.value.media },
+  { clave: 'baja', etiqueta: 'Baja · Preventivos', tono: 'baja', total: totalesIa.value.baja },
+]);
+
+const pestanaActiva = computed(
+  () =>
+    pestanasIa.value.find((pestana) => pestana.clave === pestanaIa.value) ??
+    pestanasIa.value[0],
+);
+
+const productosPestana = computed(() => seccionesIa.value[pestanaIa.value] ?? []);
 
 const pedidoWhatsApp = computed(() => {
   const alerta = alertaIa.value;
   if (!alerta) return '';
 
+  const seccion = pestanaActiva.value;
+  const productosSeccion = productosPestana.value;
   const lineas = [
     '🛠️ *Pedido de reposición · Repuestos de Moto*',
-    `Prioridad: *${String(alerta.prioridad || 'media').toUpperCase()}*`,
+    `Prioridad: *${String(alerta.prioridad || 'baja').toUpperCase()}*`,
     '',
     alerta.alerta,
   ];
 
-  if (productosCriticos.value.length > 0) {
-    lineas.push('', '*Productos críticos:*');
-    for (const producto of productosCriticos.value) {
+  if (productosSeccion.length > 0) {
+    lineas.push('', `*${seccion.etiqueta} (${productosSeccion.length})*`);
+    for (const producto of productosSeccion) {
       lineas.push(
         `• ${producto.sku} — ${producto.nombre} (${producto.categoria}) · stock actual: ${producto.stock}`,
       );
     }
-  }
-
-  if (alerta.truncado) {
-    lineas.push('', `_Se listan ${alerta.productos_enviados} de ${alerta.total_bajo_stock} productos con stock bajo._`);
+  } else {
+    lineas.push('', `_Sin productos en ${seccion.etiqueta}._`);
   }
 
   return lineas.join('\n');
@@ -175,6 +218,13 @@ function claseStock(stock) {
   if (cantidad < UMBRAL_STOCK_BAJO) return 'stock--bajo';
   if (cantidad < 15) return 'stock--medio';
   return 'stock--ok';
+}
+
+function claseStockSeccion(stock) {
+  const cantidad = Number(stock) || 0;
+  if (cantidad === 0) return 'stock--bajo';
+  if (cantidad <= 2) return 'stock--medio';
+  return 'stock--info';
 }
 
 function usarFallback(evento) {
@@ -462,7 +512,19 @@ async function cambiarStock(producto, delta) {
       productos.value[indice] = { ...productos.value[indice], ...actualizado };
     }
 
-    // Mantén sincronizada la lista de críticos si la alerta de IA está visible.
+    // Mantén sincronizadas las secciones de la alerta si está visible.
+    const secciones = alertaIa.value?.secciones;
+    if (secciones) {
+      for (const lista of Object.values(secciones)) {
+        const item = Array.isArray(lista)
+          ? lista.find((productoLista) => productoLista.sku === producto.sku)
+          : null;
+        if (item) {
+          item.stock = actualizado.stock;
+          break;
+        }
+      }
+    }
     const critico = alertaIa.value?.productos_criticos?.find((item) => item.sku === producto.sku);
     if (critico) critico.stock = actualizado.stock;
 
@@ -478,6 +540,14 @@ async function cambiarStock(producto, delta) {
 // Alerta de stock con IA local
 // ---------------------------------------------------------------------------
 
+function elegirPestanaInicial(alerta) {
+  const secciones = alerta?.secciones;
+  if (secciones?.alta?.length) return 'alta';
+  if (secciones?.media?.length) return 'media';
+  if (secciones?.baja?.length) return 'baja';
+  return 'alta';
+}
+
 async function analizarStock() {
   if (analizando.value) return;
   analizando.value = true;
@@ -485,17 +555,14 @@ async function analizarStock() {
   alertaIa.value = null;
 
   try {
-    alertaIa.value = await aiApi.analizarStock(ordenIa.value);
+    const datos = await aiApi.analizarStock();
+    alertaIa.value = datos;
+    pestanaIa.value = elegirPestanaInicial(datos);
   } catch (error) {
     errorIa.value = error.message;
   } finally {
     analizando.value = false;
   }
-}
-
-function cambiarOrden() {
-  if (analizando.value) return;
-  analizarStock();
 }
 
 function cerrarIa() {
@@ -681,18 +748,8 @@ onBeforeUnmount(() => {
           class="prioridad"
           :class="`prioridad--${prioridadIa}`"
         >
-          Prioridad {{ prioridadIa }}
+          Prioridad {{ prioridadIa.toUpperCase() }}
         </span>
-        <select
-          v-model="ordenIa"
-          class="ai-box__order-select"
-          aria-label="Ordenar alerta de reposición por urgencia"
-          :disabled="analizando"
-          @change="cambiarOrden"
-        >
-          <option value="mas_urgente">Más urgente primero</option>
-          <option value="menos_urgente">Menos urgente primero</option>
-        </select>
         <button
           class="ai-box__close"
           type="button"
@@ -716,14 +773,37 @@ onBeforeUnmount(() => {
         <template v-else-if="alertaIa">
           <p class="ai-box__alert">{{ alertaIa.alerta }}</p>
 
-          <div v-if="productosCriticos.length" class="ai-box__critical">
-            <h3 class="ai-box__critical-title">
-              Productos críticos
-              <span class="ai-box__count">{{ productosCriticos.length }}</span>
-            </h3>
-            <ul class="ai-box__list">
+          <div
+            class="ai-box__tabs"
+            role="tablist"
+            aria-label="Secciones de la alerta de reposición"
+          >
+            <button
+              v-for="pestana in pestanasIa"
+              :id="`tab-ia-${pestana.clave}`"
+              :key="pestana.clave"
+              class="ai-box__tab"
+              :class="[`ai-box__tab--${pestana.tono}`, { 'is-active': pestanaIa === pestana.clave }]"
+              type="button"
+              role="tab"
+              :aria-selected="pestanaIa === pestana.clave"
+              aria-controls="panel-ia"
+              @click="pestanaIa = pestana.clave"
+            >
+              <span>{{ pestana.etiqueta }}</span>
+              <span class="ai-box__tab-count">{{ pestana.total }}</span>
+            </button>
+          </div>
+
+          <div
+            id="panel-ia"
+            class="ai-box__panel"
+            role="tabpanel"
+            :aria-labelledby="`tab-ia-${pestanaIa}`"
+          >
+            <ul v-if="productosPestana.length" class="ai-box__list">
               <li
-                v-for="producto in productosCriticos"
+                v-for="producto in productosPestana"
                 :key="producto.sku"
                 class="ai-box__item"
               >
@@ -732,15 +812,21 @@ onBeforeUnmount(() => {
                   <span class="ai-box__name" :title="producto.nombre">{{ producto.nombre }}</span>
                   <span class="ai-box__cat">{{ producto.categoria }}</span>
                 </span>
-                <span class="ai-box__stock" :class="claseStock(producto.stock)">
+                <span class="ai-box__stock" :class="claseStockSeccion(producto.stock)">
                   {{ producto.stock }} u.
                 </span>
               </li>
             </ul>
+            <p v-else class="ai-box__empty">No hay productos en esta sección.</p>
           </div>
 
           <footer class="ai-box__footer">
-            <p class="ai-box__meta">{{ metaIa }}</p>
+            <div class="ai-box__footer-info">
+              <p class="ai-box__meta">{{ metaIa }}</p>
+              <p class="ai-box__copy-note">
+                Copia: {{ pestanaActiva.etiqueta }} · {{ productosPestana.length }} producto(s)
+              </p>
+            </div>
             <button
               class="btn btn--whatsapp"
               type="button"

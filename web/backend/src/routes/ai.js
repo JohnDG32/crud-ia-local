@@ -12,25 +12,10 @@ const OLLAMA_MODEL = process.env.OLLAMA_MODEL ?? 'qwen2.5:1.5b';
 const OLLAMA_KEEP_ALIVE = process.env.OLLAMA_KEEP_ALIVE ?? '5m';
 const TIMEOUT_MS = enteroEnRango(process.env.OLLAMA_TIMEOUT_MS, 90_000, 1_000, 600_000);
 
-// Umbral de stock bajo y máximo de productos enviados al modelo (contexto corto en VM modesta).
+// Umbral de stock bajo. La consulta no limita la cantidad de productos.
 const STOCK_BAJO = 5;
-const MAX_PRODUCTOS = enteroEnRango(process.env.AI_MAX_REGISTROS, 20, 1, 20);
-
-// Órdenes admitidos para la alerta de reposición.
-const ORDENES = {
-  mas_urgente:
-    "ORDER BY stock ASC, CASE WHEN categoria IN ('Motor','Frenos','Transmisión') THEN 0 ELSE 1 END, id ASC",
-  menos_urgente: 'ORDER BY stock DESC, id DESC',
-};
 
 export const aiRouter = Router();
-
-class ErrorOllama extends Error {
-  constructor(mensaje, status = 502) {
-    super(mensaje);
-    this.status = status;
-  }
-}
 
 function limpiarTexto(valor, maximo) {
   const texto = String(valor ?? '').replace(/\s+/g, ' ').trim();
@@ -40,8 +25,8 @@ function limpiarTexto(valor, maximo) {
 }
 
 /**
- * Los modelos pequeños suelen ignorar la instrucción de JSON estricto.
- * Si la salida no es JSON válido, se limpia y se usa como texto de alerta.
+ * Los modelos pequeños suelen ignorar la instrucción de texto plano.
+ * Se limpian restos de markdown para dejar una alerta legible.
  */
 function aTextoPlano(texto) {
   return String(texto ?? '')
@@ -53,39 +38,6 @@ function aTextoPlano(texto) {
     .replace(/^([ \t]*)[-*][ \t]+/gm, '$1• ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-}
-
-function construirPrompt(resumen) {
-  // Solo un resumen numérico: sin productos individuales, nombres ni SKUs.
-  const categorias = resumen.categorias.length
-    ? resumen.categorias
-        .map((item) => `${item.categoria}: ${item.cantidad}`)
-        .join(', ')
-    : 'sin categorías afectadas';
-
-  return [
-    'Eres un asistente de inventario de un taller de motos.',
-    'Recibes SOLO un resumen numérico de productos con stock bajo (menos de 5 unidades); no tienes nombres ni detalles individuales.',
-    'Escribe en español, en texto plano, una recomendación de 2 oraciones claras.',
-    'No uses JSON, markdown, listas, llaves ni comillas.',
-    'No inventes nombres de productos ni cifras distintas a las del resumen.',
-    '',
-    'Resumen numérico:',
-    `- Total agotados (stock 0): ${resumen.agotados}`,
-    `- Total críticos (stock 1-4): ${resumen.criticos}`,
-    `- Top 3 categorías afectadas (productos con stock bajo): ${categorias}`,
-    '',
-    'Responde únicamente con las 2 oraciones de recomendación en texto plano.',
-  ].join('\n');
-}
-
-/**
- * La prioridad se calcula con los datos reales, nunca con la IA.
- */
-function calcularPrioridad(productos, agotados = 0) {
-  const hayAgotado =
-    Number(agotados) > 0 || productos.some((producto) => Number(producto.stock) === 0);
-  return hayAgotado ? 'ALTA' : 'MEDIA';
 }
 
 /**
@@ -111,9 +63,8 @@ function limpiarAlerta(valor, maximo = 400) {
 }
 
 /**
- * Limpia la respuesta en texto plano de Ollama. Si el modelo devuelve JSON,
- * extrae solo "alerta" e ignora cualquier otro campo (como "prioridad").
- * Si no hay texto utilizable devuelve cadena vacía para usar el respaldo.
+ * Limpia la respuesta de Ollama. Si el modelo devuelve JSON, extrae solo el
+ * texto de la alerta e ignora cualquier otro campo (como "prioridad").
  */
 function extraerAlerta(bruto) {
   const texto = String(bruto ?? '')
@@ -137,28 +88,96 @@ function extraerAlerta(bruto) {
   }
 }
 
+function clasificarProductos(filas) {
+  const secciones = { alta: [], media: [], baja: [] };
+
+  for (const fila of filas) {
+    const stock = Number(fila.stock);
+    const producto = {
+      sku: fila.sku,
+      nombre: fila.nombre,
+      categoria: fila.categoria,
+      stock,
+    };
+
+    if (stock === 0) {
+      secciones.alta.push(producto);
+    } else if (stock >= 1 && stock <= 2) {
+      secciones.media.push(producto);
+    } else if (stock >= 3 && stock <= 4) {
+      secciones.baja.push(producto);
+    }
+  }
+
+  return secciones;
+}
+
+function calcularPrioridad(secciones) {
+  if (secciones.alta.length > 0) return 'ALTA';
+  if (secciones.media.length > 0) return 'MEDIA';
+  return 'BAJA';
+}
+
+function contarCategorias(filas) {
+  const conteo = new Map();
+
+  for (const fila of filas) {
+    const categoria = limpiarTexto(fila.categoria, 60) || 'Sin categoría';
+    conteo.set(categoria, (conteo.get(categoria) ?? 0) + 1);
+  }
+
+  return [...conteo.entries()]
+    .map(([categoria, cantidad]) => ({ categoria, cantidad }))
+    .sort((a, b) => b.cantidad - a.cantidad || a.categoria.localeCompare(b.categoria, 'es'))
+    .slice(0, 3);
+}
+
+function construirPrompt(resumen) {
+  // Solo un resumen numérico: sin productos individuales, nombres ni SKUs.
+  const categorias = resumen.categorias.length
+    ? resumen.categorias
+        .map((item) => `${item.categoria} (${item.cantidad})`)
+        .join(', ')
+    : 'sin categorías afectadas';
+
+  return [
+    'Eres un asistente de inventario de un taller de motos.',
+    'Recibes SOLO un resumen numérico de productos con stock bajo (menos de 5 unidades); no tienes nombres, SKUs ni detalles individuales.',
+    'Escribe en español una recomendación ejecutiva de máximo 2 oraciones, en texto plano.',
+    'No uses JSON, markdown, listas, viñetas ni comillas.',
+    'No inventes nombres de productos ni cifras distintas a las del resumen.',
+    '',
+    'Resumen numérico:',
+    `- Total de productos con stock bajo: ${resumen.general}`,
+    `- Total agotados (stock 0): ${resumen.agotados}`,
+    `- Total críticos (stock 1-2): ${resumen.criticos}`,
+    `- Total preventivos (stock 3-4): ${resumen.preventivos}`,
+    `- Top 3 categorías con más faltantes: ${categorias}`,
+    '',
+    'Responde únicamente con la recomendación en texto plano.',
+  ].join('\n');
+}
+
 /**
- * Texto de respaldo generado con los productos reales cuando la IA falla o
- * devuelve JSON malformado/truncado.
+ * Texto de respaldo generado con los mismos números del resumen cuando la IA
+ * falla, tarda demasiado o devuelve una respuesta no utilizable.
  */
-function generarAlertaRespaldo(productos, totalBajo) {
-  if (!productos.length) {
+function generarAlertaRespaldo(resumen) {
+  if (resumen.general === 0) {
     return `No hay repuestos con stock bajo (menos de ${STOCK_BAJO} unidades). El inventario está en orden.`;
   }
 
-  const agotados = productos.filter((producto) => Number(producto.stock) === 0);
-  // El respaldo prioriza siempre por menor stock, sea cual sea el orden visible.
-  const prioritarios = [...productos]
-    .sort((a, b) => Number(a.stock) - Number(b.stock))
-    .slice(0, 3);
-  const lista = prioritarios
-    .map((producto) => `${limpiarTexto(producto.nombre, 60)} (${producto.stock} u.)`)
-    .join(', ');
-  const accion = agotados.length
-    ? 'Repón de inmediato los productos agotados, al menos 5 unidades de cada uno.'
-    : 'Repón primero los de menor stock, al menos 5 unidades de cada uno.';
+  const detalle =
+    `${resumen.agotados} agotados, ` +
+    `${resumen.criticos} críticos (1-2 u.) y ` +
+    `${resumen.preventivos} preventivos (3-4 u.)`;
+  const categorias = resumen.categorias.length
+    ? ` Las categorías con más faltantes son ${resumen.categorias
+        .map((item) => `${item.categoria} (${item.cantidad})`)
+        .join(', ')}.`
+    : '';
 
-  return `Hay ${totalBajo} repuestos con stock bajo; prioriza ${lista}. ${accion}`;
+  return `Hay ${resumen.general} repuestos con stock bajo: ${detalle}.${categorias}`;
 }
 
 async function consultarOllama(prompt, respaldo) {
@@ -177,10 +196,10 @@ async function consultarOllama(prompt, respaldo) {
         stream: false,
         keep_alive: OLLAMA_KEEP_ALIVE,
         options: {
-          repeat_penalty: 1.25,
-          temperature: 0.1,
           num_ctx: 1024,
-          num_predict: 120,
+          num_predict: 100,
+          temperature: 0.2,
+          repeat_penalty: 1.25,
         },
       }),
     });
@@ -195,9 +214,7 @@ async function consultarOllama(prompt, respaldo) {
 
     if (!respuesta.ok) {
       const detalle = datos?.error ?? limpiarTexto(texto, 300);
-      throw new ErrorOllama(
-        `Ollama respondió ${respuesta.status}${detalle ? `: ${detalle}` : ''}`,
-      );
+      throw new Error(`Ollama respondió ${respuesta.status}${detalle ? `: ${detalle}` : ''}`);
     }
 
     let bruto = typeof datos?.response === 'string' ? datos.response.trim() : '';
@@ -227,113 +244,68 @@ async function consultarOllama(prompt, respaldo) {
       duracion_ms: Date.now() - inicio,
     };
   } catch (error) {
-    if (error instanceof ErrorOllama) throw error;
+    const motivo = controlador.signal.aborted
+      ? `Ollama no respondió en ${Math.round(TIMEOUT_MS / 1000)} s`
+      : error.message;
+    console.warn(`[ia] ${motivo}; se usa el texto de respaldo.`);
 
-    if (controlador.signal.aborted) {
-      throw new ErrorOllama(
-        `Ollama no respondió en ${Math.round(TIMEOUT_MS / 1000)} s. El modelo puede estar cargándose; intenta de nuevo.`,
-        504,
-      );
-    }
-
-    const codigo = error.cause?.code ?? error.code ?? error.message;
-    throw new ErrorOllama(
-      `No se pudo conectar con Ollama en ${OLLAMA_URL} (${codigo}). ` +
-        'Verifica que Ollama esté activo y escuchando en 0.0.0.0:11434 en el host.',
-      502,
-    );
+    return {
+      alerta: respaldo,
+      modelo: 'respaldo',
+      duracion_ms: Date.now() - inicio,
+    };
   } finally {
     clearTimeout(temporizador);
   }
 }
 
-// POST /ai/resumir -> alerta corta de reposición con Ollama sobre productos con stock < 5
-aiRouter.post('/resumir', async (req, res) => {
-  const orden = req.body?.orden === 'menos_urgente' ? 'menos_urgente' : 'mas_urgente';
-  const ordenSql = ORDENES[orden];
+// POST /ai/resumir -> alerta de reposición con todos los productos con stock < 5
+aiRouter.post('/resumir', async (_req, res) => {
+  const { rows } = await pool.query(
+    `SELECT sku, nombre, categoria, stock
+     FROM productos
+     WHERE stock < $1
+     ORDER BY stock ASC, categoria ASC, nombre ASC`,
+    [STOCK_BAJO],
+  );
 
-  const [bajos, conteo, categoriasAfectadas] = await Promise.all([
-    pool.query(
-      `SELECT sku, nombre, categoria, stock
-       FROM productos
-       WHERE stock < $1
-       ${ordenSql}
-       LIMIT $2`,
-      [STOCK_BAJO, MAX_PRODUCTOS],
-    ),
-    pool.query(
-      `SELECT COUNT(*)::int AS total,
-              (COUNT(*) FILTER (WHERE stock = 0))::int AS agotados,
-              (COUNT(*) FILTER (WHERE stock BETWEEN 1 AND 4))::int AS criticos
-       FROM productos
-       WHERE stock < $1`,
-      [STOCK_BAJO],
-    ),
-    pool.query(
-      `SELECT categoria, COUNT(*)::int AS cantidad
-       FROM productos
-       WHERE stock < $1
-       GROUP BY categoria
-       ORDER BY cantidad DESC, categoria ASC
-       LIMIT 3`,
-      [STOCK_BAJO],
-    ),
-  ]);
-
-  const totalBajo = conteo.rows[0].total;
-  const agotadosTotal = conteo.rows[0].agotados;
-  const criticosTotal = conteo.rows[0].criticos;
-  const productos = bajos.rows;
-  const prioridad = calcularPrioridad(productos, agotadosTotal);
-
-  if (totalBajo === 0) {
-    return res.json({
-      alerta: `No hay repuestos con stock bajo (menos de ${STOCK_BAJO} unidades). El inventario está en orden.`,
-      prioridad: 'MEDIA',
-      modelo: OLLAMA_MODEL,
-      total_bajo_stock: 0,
-      productos_enviados: 0,
-      productos_criticos: [],
-      truncado: false,
-      orden,
-      duracion_ms: 0,
-    });
-  }
+  const secciones = clasificarProductos(rows);
+  const totales = {
+    alta: secciones.alta.length,
+    media: secciones.media.length,
+    baja: secciones.baja.length,
+    general: rows.length,
+  };
+  const prioridad = calcularPrioridad(secciones);
 
   const resumen = {
-    total: Number(totalBajo) || 0,
-    agotados: Number(agotadosTotal) || 0,
-    criticos: Number(criticosTotal) || 0,
-    categorias: (categoriasAfectadas.rows ?? []).slice(0, 3).map((item) => ({
-      categoria: limpiarTexto(item.categoria, 30),
-      cantidad: Number(item.cantidad) || 0,
-    })),
+    general: totales.general,
+    agotados: totales.alta,
+    criticos: totales.media,
+    preventivos: totales.baja,
+    categorias: contarCategorias(rows),
   };
 
-  const prompt = construirPrompt(resumen);
-  const respaldo = generarAlertaRespaldo(productos, totalBajo);
-
-  try {
-    const resultado = await consultarOllama(prompt, respaldo);
+  if (totales.general === 0) {
     return res.json({
-      alerta: resultado.alerta,
       prioridad,
-      modelo: resultado.modelo,
-      total_bajo_stock: totalBajo,
-      productos_enviados: productos.length,
-      productos_criticos: productos.map(({ sku, nombre, categoria, stock }) => ({
-        sku,
-        nombre,
-        categoria,
-        stock,
-      })),
-      truncado: totalBajo > productos.length,
-      orden,
-      duracion_ms: resultado.duracion_ms,
+      alerta: `No hay repuestos con stock bajo (menos de ${STOCK_BAJO} unidades). El inventario está en orden.`,
+      modelo: OLLAMA_MODEL,
+      duracion_ms: 0,
+      totales,
+      secciones,
     });
-  } catch (error) {
-    const status = error instanceof ErrorOllama ? error.status : 502;
-    console.error(`[ia] ${error.message}`);
-    return res.status(status).json({ error: error.message });
   }
+
+  const respaldo = generarAlertaRespaldo(resumen);
+  const resultado = await consultarOllama(construirPrompt(resumen), respaldo);
+
+  return res.json({
+    prioridad,
+    alerta: resultado.alerta,
+    modelo: resultado.modelo,
+    duracion_ms: resultado.duracion_ms,
+    totales,
+    secciones,
+  });
 });
