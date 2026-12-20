@@ -103,6 +103,7 @@ const analizando = ref(false);
 const alertaIa = ref(null);
 const errorIa = ref('');
 const copiandoPedido = ref(false);
+const ordenIa = ref('mas_urgente');
 
 let temporizadorBusqueda;
 let temporizadorAviso;
@@ -125,6 +126,10 @@ const metaIa = computed(() => {
     ` · ${segundos} s`;
   return alerta.truncado ? `${base} · máximo 20 enviados al modelo` : base;
 });
+
+const prioridadIa = computed(() =>
+  String(alertaIa.value?.prioridad || 'media').toLowerCase(),
+);
 
 const productosCriticos = computed(() => {
   const alerta = alertaIa.value;
@@ -480,12 +485,17 @@ async function analizarStock() {
   alertaIa.value = null;
 
   try {
-    alertaIa.value = await aiApi.analizarStock();
+    alertaIa.value = await aiApi.analizarStock(ordenIa.value);
   } catch (error) {
     errorIa.value = error.message;
   } finally {
     analizando.value = false;
   }
+}
+
+function cambiarOrden() {
+  if (analizando.value) return;
+  analizarStock();
 }
 
 function cerrarIa() {
@@ -669,9 +679,9 @@ onBeforeUnmount(() => {
         <span
           v-if="alertaIa"
           class="prioridad"
-          :class="`prioridad--${alertaIa.prioridad || 'media'}`"
+          :class="`prioridad--${prioridadIa}`"
         >
-          Prioridad {{ alertaIa.prioridad || 'media' }}
+          Prioridad {{ prioridadIa }}
         </span>
         <button
           class="ai-box__close"
@@ -682,6 +692,20 @@ onBeforeUnmount(() => {
           ×
         </button>
       </header>
+
+      <div class="ai-box__controls">
+        <label class="ai-box__order-label" for="orden-ia">Orden</label>
+        <select
+          id="orden-ia"
+          v-model="ordenIa"
+          class="ai-box__order-select"
+          :disabled="analizando"
+          @change="cambiarOrden"
+        >
+          <option value="mas_urgente">Más urgente → Menos urgente</option>
+          <option value="menos_urgente">Menos urgente → Más urgente</option>
+        </select>
+      </div>
 
       <div class="ai-box__content">
         <p v-if="analizando" class="ai-box__loading">

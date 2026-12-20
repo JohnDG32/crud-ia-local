@@ -542,6 +542,44 @@ code {
   margin-top: 0.8rem;
 }
 
+.ai-box__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.7rem;
+}
+
+.ai-box__order-label {
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ai-box__order-select {
+  max-width: 100%;
+  padding: 0.3rem 0.55rem;
+  color: var(--text);
+  font-size: 0.76rem;
+  border: 1px solid var(--ai-border);
+  border-radius: 8px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.ai-box__order-select:focus {
+  outline: none;
+  border-color: var(--ai);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.ai-box__order-select:disabled {
+  cursor: progress;
+  opacity: 0.65;
+}
+
 .ai-box__loading {
   display: flex;
   align-items: center;

@@ -44,5 +44,6 @@ export const productosApi = {
 };
 
 export const aiApi = {
-  analizarStock: () => solicitud('/ai/resumir', { method: 'POST', body: {} }),
+  analizarStock: (orden = 'mas_urgente') =>
+    solicitud('/ai/resumir', { method: 'POST', body: { orden } }),
 };
