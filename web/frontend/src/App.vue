@@ -104,6 +104,7 @@ const alertaIa = ref(null);
 const errorIa = ref('');
 const copiandoPedido = ref(false);
 const pestanaIa = ref('alta');
+const selectedIds = reactive(new Set());
 
 let temporizadorBusqueda;
 let temporizadorAviso;
@@ -182,12 +183,40 @@ const pestanaActiva = computed(
 
 const productosPestana = computed(() => seccionesIa.value[pestanaIa.value] ?? []);
 
+const productosSeleccionados = computed(() => {
+  if (selectedIds.size === 0) return [];
+
+  const seleccionados = [];
+  for (const clave of ['alta', 'media', 'baja']) {
+    for (const producto of seccionesIa.value[clave] ?? []) {
+      if (selectedIds.has(producto.id)) seleccionados.push(producto);
+    }
+  }
+  return seleccionados;
+});
+
+const productosPedido = computed(() =>
+  selectedIds.size > 0 ? productosSeleccionados.value : productosPestana.value,
+);
+
+const textoBotonWhatsApp = computed(() =>
+  selectedIds.size > 0
+    ? `Copiar seleccionados (${selectedIds.size}) para WhatsApp`
+    : 'Copiar pedido para WhatsApp',
+);
+
+const textoCopiaIa = computed(() =>
+  selectedIds.size > 0
+    ? `Copia: ${selectedIds.size} seleccionado(s) en todas las pestañas`
+    : `Copia: ${pestanaActiva.value.etiqueta} · ${productosPestana.value.length} producto(s)`,
+);
+
 const pedidoWhatsApp = computed(() => {
   const alerta = alertaIa.value;
   if (!alerta) return '';
 
-  const seccion = pestanaActiva.value;
-  const productosSeccion = productosPestana.value;
+  const productos = productosPedido.value;
+  const usaSeleccion = selectedIds.size > 0;
   const lineas = [
     '🛠️ *Pedido de reposición · Repuestos de Moto*',
     `Prioridad: *${String(alerta.prioridad || 'baja').toUpperCase()}*`,
@@ -195,15 +224,21 @@ const pedidoWhatsApp = computed(() => {
     alerta.alerta,
   ];
 
-  if (productosSeccion.length > 0) {
-    lineas.push('', `*${seccion.etiqueta} (${productosSeccion.length})*`);
-    for (const producto of productosSeccion) {
+  if (productos.length > 0) {
+    const titulo = usaSeleccion
+      ? `Seleccionados (${productos.length})`
+      : `${pestanaActiva.value.etiqueta} (${productos.length})`;
+    lineas.push('', `*${titulo}*`);
+    for (const producto of productos) {
       lineas.push(
         `• ${producto.sku} — ${producto.nombre} (${producto.categoria}) · stock actual: ${producto.stock}`,
       );
     }
   } else {
-    lineas.push('', `_Sin productos en ${seccion.etiqueta}._`);
+    lineas.push(
+      '',
+      `_Sin productos en ${usaSeleccion ? 'la selección' : pestanaActiva.value.etiqueta}._`,
+    );
   }
 
   return lineas.join('\n');
@@ -540,6 +575,33 @@ async function cambiarStock(producto, delta) {
 // Alerta de stock con IA local
 // ---------------------------------------------------------------------------
 
+/**
+ * El endpoint no siempre envía el id del producto; se usa el SKU como
+ * identificador estable para poder seleccionar tarjetas entre pestañas.
+ */
+function normalizarAlerta(datos) {
+  if (!datos) return datos;
+
+  if (datos.secciones) {
+    for (const clave of ['alta', 'media', 'baja']) {
+      const lista = Array.isArray(datos.secciones[clave]) ? datos.secciones[clave] : [];
+      datos.secciones[clave] = lista.map((producto) => ({
+        ...producto,
+        id: producto.id ?? producto.sku,
+      }));
+    }
+  }
+
+  if (Array.isArray(datos.productos_criticos)) {
+    datos.productos_criticos = datos.productos_criticos.map((producto) => ({
+      ...producto,
+      id: producto.id ?? producto.sku,
+    }));
+  }
+
+  return datos;
+}
+
 function elegirPestanaInicial(alerta) {
   const secciones = alerta?.secciones;
   if (secciones?.alta?.length) return 'alta';
@@ -555,7 +617,8 @@ async function analizarStock() {
   alertaIa.value = null;
 
   try {
-    const datos = await aiApi.analizarStock();
+    const datos = normalizarAlerta(await aiApi.analizarStock());
+    selectedIds.clear();
     alertaIa.value = datos;
     pestanaIa.value = elegirPestanaInicial(datos);
   } catch (error) {
@@ -565,9 +628,26 @@ async function analizarStock() {
   }
 }
 
+function toggleSelect(id) {
+  if (id === undefined || id === null) return;
+  if (selectedIds.has(id)) selectedIds.delete(id);
+  else selectedIds.add(id);
+}
+
+function seleccionarSeccion() {
+  for (const producto of productosPestana.value) {
+    if (producto.id !== undefined && producto.id !== null) selectedIds.add(producto.id);
+  }
+}
+
+function limpiarSeleccion() {
+  selectedIds.clear();
+}
+
 function cerrarIa() {
   alertaIa.value = null;
   errorIa.value = '';
+  selectedIds.clear();
 }
 
 async function copiarPedido() {
@@ -801,11 +881,40 @@ onBeforeUnmount(() => {
             role="tabpanel"
             :aria-labelledby="`tab-ia-${pestanaIa}`"
           >
+            <div class="ai-box__selection">
+              <p class="ai-box__hint">Haz clic en los repuestos para armar tu pedido</p>
+              <div class="ai-box__selection-actions">
+                <button
+                  class="ai-box__link"
+                  type="button"
+                  :disabled="productosPestana.length === 0"
+                  @click="seleccionarSeccion"
+                >
+                  Seleccionar sección
+                </button>
+                <button
+                  v-if="selectedIds.size > 0"
+                  class="ai-box__link ai-box__link--clear"
+                  type="button"
+                  @click="limpiarSeleccion"
+                >
+                  Limpiar ({{ selectedIds.size }})
+                </button>
+              </div>
+            </div>
+
             <ul v-if="productosPestana.length" class="ai-box__list">
               <li
                 v-for="producto in productosPestana"
-                :key="producto.sku"
+                :key="producto.id"
                 class="ai-box__item"
+                :class="{ 'is-selected': selectedIds.has(producto.id) }"
+                role="button"
+                tabindex="0"
+                :aria-pressed="selectedIds.has(producto.id)"
+                @click="toggleSelect(producto.id)"
+                @keydown.enter.prevent="toggleSelect(producto.id)"
+                @keydown.space.prevent="toggleSelect(producto.id)"
               >
                 <span class="ai-box__item-main">
                   <span class="ai-box__sku">{{ producto.sku }}</span>
@@ -815,6 +924,13 @@ onBeforeUnmount(() => {
                 <span class="ai-box__stock" :class="claseStockSeccion(producto.stock)">
                   {{ producto.stock }} u.
                 </span>
+                <span
+                  v-if="selectedIds.has(producto.id)"
+                  class="ai-box__check"
+                  aria-hidden="true"
+                >
+                  ✓
+                </span>
               </li>
             </ul>
             <p v-else class="ai-box__empty">No hay productos en esta sección.</p>
@@ -823,9 +939,7 @@ onBeforeUnmount(() => {
           <footer class="ai-box__footer">
             <div class="ai-box__footer-info">
               <p class="ai-box__meta">{{ metaIa }}</p>
-              <p class="ai-box__copy-note">
-                Copia: {{ pestanaActiva.etiqueta }} · {{ productosPestana.length }} producto(s)
-              </p>
+              <p class="ai-box__copy-note">{{ textoCopiaIa }}</p>
             </div>
             <button
               class="btn btn--whatsapp"
@@ -838,7 +952,7 @@ onBeforeUnmount(() => {
                   d="M12.04 2.5a9.5 9.5 0 0 0-8.2 14.3L2.5 21.5l4.83-1.27A9.5 9.5 0 1 0 12.04 2.5Zm0 1.8a7.7 7.7 0 1 1-3.9 14.33l-.28-.16-2.86.75.77-2.8-.17-.29A7.7 7.7 0 0 1 12.04 4.3Zm-3.3 3.7c-.18 0-.47.07-.72.34-.25.27-.95.93-.95 2.27s.98 2.64 1.11 2.82c.14.18 1.92 3.06 4.75 4.17 2.35.92 2.83.74 3.34.69.51-.05 1.65-.67 1.88-1.32.23-.65.23-1.21.16-1.32-.07-.11-.25-.18-.53-.32-.27-.14-1.65-.81-1.9-.9-.25-.09-.43-.14-.61.14-.18.27-.7.9-.86 1.08-.16.18-.32.2-.59.07-.27-.14-1.15-.42-2.19-1.35-.81-.72-1.36-1.62-1.52-1.89-.16-.27-.02-.42.12-.55.12-.12.27-.32.41-.48.14-.16.18-.27.27-.45.09-.18.05-.34-.02-.48-.07-.14-.61-1.47-.84-2.01-.22-.53-.45-.46-.61-.47-.16-.01-.34-.01-.52-.01Z"
                 />
               </svg>
-              {{ copiandoPedido ? 'Copiando…' : 'Copiar pedido para WhatsApp' }}
+              {{ copiandoPedido ? 'Copiando…' : textoBotonWhatsApp }}
             </button>
           </footer>
         </template>
