@@ -1,6 +1,6 @@
 import { crearApp } from './app.js';
-import { pool, waitForDb } from './db.js';
-import { seedProductos } from './seed.js';
+import { pool, waitForDb } from './config/db.js';
+import { seedProductos } from './scripts/seed.js';
 
 const app = crearApp();
 const PORT = Number.parseInt(process.env.PORT ?? '3000', 10);

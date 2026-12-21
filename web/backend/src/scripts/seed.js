@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
-import { pool } from './db.js';
-import { imagenDeCategoria } from './imagenes.js';
+import { pool } from '../config/db.js';
+import { imagenDeCategoria } from '../services/imagenes.js';
 
 /**
  * Semilla del catálogo: 400 repuestos de moto realistas insertados en un

@@ -49,10 +49,9 @@ services:
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
       OLLAMA_TIMEOUT_MS: ${OLLAMA_TIMEOUT_MS:-90000}
-      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-5m}
-      AI_MAX_REGISTROS: ${AI_MAX_REGISTROS:-20}
-      AI_NUM_CTX: ${AI_NUM_CTX:-2048}
-      AI_NUM_PREDICT: ${AI_NUM_PREDICT:-160}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-15m}
+      AI_NUM_CTX: ${AI_NUM_CTX:-512}
+      AI_NUM_PREDICT: ${AI_NUM_PREDICT:-65}
       NODE_OPTIONS: --max-old-space-size=96
     # En Linux, host-gateway apunta a la IP del host vista desde el contenedor.
     extra_hosts:

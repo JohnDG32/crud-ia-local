@@ -1,6 +1,6 @@
 import { Router } from 'express';
-import { pool } from '../db.js';
-import { IMAGENES_POOL, imagenPorSku } from '../imagenes.js';
+import { pool } from '../config/db.js';
+import { IMAGENES_POOL, imagenPorSku } from '../services/imagenes.js';
 
 export const CATEGORIAS = [
   'Motor',

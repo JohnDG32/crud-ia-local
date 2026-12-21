@@ -1,5 +1,5 @@
 import express from 'express';
-import { pool } from './db.js';
+import { pool } from './config/db.js';
 import { productosRouter } from './routes/productos.js';
 import { aiRouter } from './routes/ai.js';
 

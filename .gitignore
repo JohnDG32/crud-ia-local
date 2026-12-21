@@ -1,5 +1,6 @@
 # Entorno
 .env
+web/.env
 .env.local
 .env.*.local
 
@@ -11,6 +12,12 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+
+# LaTeX auxiliares
+*.aux
+*.log
+*.out
+*.toc
 
 # Editores y sistema
 .vscode/
