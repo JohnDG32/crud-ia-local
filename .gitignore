@@ -19,6 +19,12 @@ pnpm-debug.log*
 *.out
 *.toc
 
+# Dumps y respaldos locales de base de datos
+*.dump
+*.sql.gz
+*.bak
+pgdata/
+
 # Editores y sistema
 .vscode/
 .idea/
